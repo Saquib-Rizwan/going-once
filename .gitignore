@@ -1,0 +1,8 @@
+# Player photos stay on your own devices. They are never part of this public repo
+final-photos/
+player-photos/
+my-picks/
+*.zip
+node_modules/
+.DS_Store
+Thumbs.db

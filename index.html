@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Going Once</title>
+    <meta
+      name="claude:search"
+      content="Going Once is a T20 cricket director game. Run a franchise for years: bid in live auctions against nine rival owners, choose and develop a captain, play 74-match seasons ball by ball, keep three players at each mega auction, and keep your job. Floodlit green ground, team-coloured auction stage, detailed player cards. Also: IPL manager game, IPL director, IPL mock auction, mega auction simulator, cricket career mode."
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      name="description"
+      content="Run a T20 franchise for years. Win the auction, pick your captain, play the season ball by ball, and keep your job."
+    />
+    <meta name="theme-color" content="#0b2219" />
+    <link rel="canonical" href="https://saquib-rizwan.github.io/going-once/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Going Once" />
+    <meta
+      property="og:description"
+      content="Run a T20 franchise for years. Win the auction, pick your captain, play the season ball by ball, and keep your job."
+    />
+    <meta property="og:url" content="https://saquib-rizwan.github.io/going-once/" />
+    <meta property="og:image" content="https://saquib-rizwan.github.io/going-once/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Saira+Extra+Condensed:wght@600;800&family=Saira:wght@400;500;600;700&display=swap"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <main class="home">
+        <h1>Going Once</h1>
+        <p>Opening the auction room…</p>
+      </main>
+    </div>
+    <div id="sheet" hidden></div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script src="settings.js"></script>
+    <script src="data.js"></script>
+    <script src="world.js"></script>
+    <script src="engine.js"></script>
+    <script src="art.js"></script>
+    <script src="auction.js"></script>
+    <script src="season.js"></script>
+    <script src="career.js"></script>
+    <script src="app.js"></script>
+    <script src="net.js"></script>
+    <script src="cloud.js"></script>
+    <script>
+      if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})
+    </script>
+  </body>
+</html>
