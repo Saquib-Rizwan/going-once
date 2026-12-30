@@ -269,6 +269,7 @@ function openNet(o) {
       view: {},
       pr: {},
       want: {},
+      ban: [],
     },
     o,
   );
@@ -287,18 +288,18 @@ function closeNet() {
 }
 const keepNet = () => {
   if (!NET) return;
-  const { role, code, ep, me, pl, all, set, rd, bat, auto, bot, koR } = NET;
+  const { role, code, ep, me, pl, all, set, rd, bat, auto, bot, koR, ban } = NET;
   store(
     NKEY,
-    JSON.stringify({ role, code, ep, me, pl, all, set, rd, bat, auto, bot, koR, S: S ? plain() : null }),
+    JSON.stringify({ role, code, ep, me, pl, all, set, rd, bat, auto, bot, koR, ban, S: S ? plain() : null }),
   );
   cloud('room');
 };
-const hello = () => NET.send && NET.send({ k: 'hi', n: H.name || 'Player', t: NET.me });
+const hello = () => NET.send && NET.send({ k: 'hi', n: H.name || 'Player', t: NET.me, j: NET.join });
 function pubRoom() {
   if (!host() || !NET.send) return;
-  const { ep, pl, all, set, rd, bat, auto, bot } = NET;
-  NET.send({ k: 'room', ep, pl, all, set, rd, bat, auto, bot, on: S ? 1 : 0 });
+  const { ep, pl, all, set, rd, bat, auto, bot, ban } = NET;
+  NET.send({ k: 'room', ep, pl, all, set, rd, bat, auto, bot, ban, on: S ? 1 : 0 });
 }
 function pubS(to) {
   if (!host() || !S || !NET.send) return;
@@ -347,9 +348,12 @@ function hear(o) {
       sig = JSON.stringify([NET.pl, NET.set, NET.rd, NET.bat, NET.auto, NET.bot, NET.all]);
     NET.host = o.f;
     ['ep', 'pl', 'all', 'set', 'rd', 'bat', 'auto', 'bot'].forEach((k) => (NET[k] = o[k]));
+    NET.ban = o.ban || [];
     const m = NET.pl.find((p) => p.id === PID);
-    if (m) NET.me = m.t;
-    else if (!NET.asked || NOW() - NET.asked > 3000) {
+    if (m) {
+      NET.me = m.t;
+      NET.join = 0;
+    } else if (!NET.asked || NOW() - NET.asked > 3000) {
       NET.asked = NOW();
       hello();
     }
@@ -388,10 +392,23 @@ function hear(o) {
   if (o.k === 'cmd') return takeCmd(o);
   if (o.k === 'bye') {
     NET.seen[o.f] = 0;
+    if (o.next === PID && guest() && o.f === NET.host) ACT.take();
+    if (o.gone && host()) dropP(NET.pl.find((p) => p.id === o.f));
     return netDraw();
+  }
+  if (o.k === 'out') {
+    if (guest() && o.f === NET.host) {
+      ACT.leave2(1);
+      toast('The host removed you from the room');
+    }
+    return;
   }
   if (!host()) return;
   if (o.k === 'hi') {
+    if (NET.ban.includes(o.f)) {
+      if (!o.j) return NET.send({ k: 'out', to: o.f });
+      NET.ban = NET.ban.filter((x) => x !== o.f);
+    }
     let p = NET.pl.find((p) => p.id === o.f);
     const fresh = !p;
     if (!p) {
@@ -421,6 +438,26 @@ function hear(o) {
     NET.send({ k: 'ok', to: o.f, a: o.a, e: NET.done[o.a] });
   }
 }
+// host only: a player is out for good, so the computer gets the team back
+function dropP(p) {
+  if (!p) return;
+  const t = p.t;
+  NET.pl = NET.pl.filter((q) => q !== p);
+  if (t != null) {
+    NET.all = NET.all.filter((x) => x !== t);
+    [NET.rd, NET.bot, NET.auto, NET.want].forEach((o) => delete o[t]);
+    NET.bat
+      .filter((b) => !b.done && b.t.includes(t))
+      .forEach((b) => {
+        b.t = b.t.filter((x) => x !== t);
+        if (!b.t.length) finish(b.i);
+      });
+  }
+  pubRoom();
+  keepNet();
+}
+// who runs the room when the host leaves: the next connected player, with a team once the game is on
+const heir = () => NET.pl.find((p) => p.id !== PID && isOn(p) && (!S || NET.all.includes(p.t)));
 function takeS(o) {
   if ((L && !L.done) || NET.cardUp) {
     NET.pend = o;
@@ -885,6 +922,11 @@ function beatNet() {
       draw();
     }
   }
+  if (L && L.mir && !L.watch) {
+    // the device running this match has left the room
+    const p = pl([L.f.h, L.f.a].find((t) => t !== NET.me));
+    if (!p || NET.seen[p.id] === 0) ACT.unwatch();
+  }
   if (L && L.net && L.wait && NOW() > L.wait.till) {
     if (L.wait.them) theirsDone();
     if (L && L.wait && L.wait.me) mineTimed();
@@ -1270,6 +1312,8 @@ function netAct(a, v, b) {
         });
       return true;
     case 'quit':
+      ACT.leave();
+      return true;
     case 'room':
       roomSheet();
       return true;
@@ -1473,6 +1517,7 @@ Object.assign(ACT, {
     netDraw();
   },
   lstart() {
+    if (NET.me == null) return toast('Pick a team first');
     const l = NET.pl.filter((p) => p.t != null);
     NET.all = l.map((p) => p.t);
     NET.rd = {};
@@ -1503,13 +1548,26 @@ Object.assign(ACT, {
     );
   },
   leave() {
+    const q = host() && heir(),
+      run = !host()
+        ? ''
+        : q
+          ? `${esc(q.n)} runs the room after you. `
+          : S
+            ? 'Nobody else is connected to run the room, so it waits until you come back or one of them takes over. '
+            : '';
     sheet(
-      `<h2>Leave the room?</h2><p style="margin:10px 0 16px">${host() ? 'You are running this room, so the others wait until you come back or one of them takes over.' : 'The computer looks after your team while you are away.'} You can rejoin from the first screen.</p><div class="acts" style="grid-template-columns:1fr 1fr"><button data-a="close">Stay</button><button class="go" data-a="leave2">Leave</button></div>`,
+      S
+        ? `<h2>Leave the room?</h2><p style="margin:10px 0 16px">${run}Leave for now and the computer looks after your team until you rejoin from the first screen. Leave for good and you give up your team.</p><div class="acts" style="grid-template-columns:1fr 1fr"><button class="go" data-a="leave2">Leave for now</button><button data-a="leave2" data-v="1">Leave for good</button></div><button class="ghost" style="width:100%;margin-top:10px" data-a="close">Stay</button>`
+        : `<h2>Leave the room?</h2><p style="margin:10px 0 16px">${run}Your team is free for someone else.</p><div class="acts" style="grid-template-columns:1fr 1fr"><button data-a="close">Stay</button><button class="go" data-a="leave2" data-v="1">Leave</button></div>`,
     );
   },
-  leave2() {
-    keepNet();
-    NET.send && NET.send({ k: 'bye' });
+  leave2(v) {
+    const q = host() && heir();
+    if (q) pubS();
+    NET.send && NET.send({ k: 'bye', gone: v ? 1 : 0, next: q ? q.id : null });
+    if (q) NET.role = 'guest';
+    v ? store(NKEY, null) : keepNet();
     const n = NET;
     setTimeout(() => (n.pipes || []).forEach((p) => p.close()), 400);
     clearInterval(n.tick);
@@ -1528,7 +1586,23 @@ Object.assign(ACT, {
     NET.ep++;
     NET.host = PID;
     NET.hostAt = NOW();
-    if (NET.pend && !S) S = NET.pend.s;
+    if (NET.pend) {
+      // the newest state was waiting behind a match or a result
+      const o = S || {};
+      S = Object.assign(NET.pend.s, {
+        humans: [NET.me],
+        ri: 0,
+        xt: null,
+        star: o.star || [],
+        watch: o.watch || [],
+        ctl: o.ctl,
+      });
+      if (L && S.sea) {
+        L.f = S.sea.fx[L.i];
+        S.screen = 'live';
+      }
+      syncP();
+    }
     NET.pend = null;
     NET.scr = '';
     NET.q += 1000;
@@ -1539,24 +1613,15 @@ Object.assign(ACT, {
     pubRoom();
     pubS();
     keepNet();
-    closeSheet();
+    if (!L) closeSheet();
     toast('You are running the room now');
     netDraw();
     if (S && S.sea && S.screen === 'season') advance();
   },
   kick(v) {
-    const p = NET.pl.find((p) => p.id === v);
-    NET.pl = NET.pl.filter((q) => q !== p);
-    if (p && p.t != null) {
-      NET.all = NET.all.filter((t) => t !== p.t);
-      NET.bat
-        .filter((b) => !b.done && b.t.includes(p.t))
-        .forEach((b) => {
-          b.t = b.t.filter((t) => t !== p.t);
-          if (!b.t.length) finish(b.i);
-        });
-    }
-    pubRoom();
+    NET.ban = [...NET.ban, v];
+    NET.send && NET.send({ k: 'out', to: v });
+    dropP(NET.pl.find((p) => p.id === v));
     roomSheet();
     netDraw();
   },
@@ -1618,6 +1683,7 @@ function joinRoom(c) {
       delete o.S;
     }
   } catch (e) {}
+  o.join = 1;
   openNet(o);
   S = null;
   syncP();
@@ -1723,13 +1789,11 @@ function dress() {
     const q = $('.bar [data-a=skip]');
     if (q && !$('.bar .rm')) {
       q.textContent = 'Scout';
-      const x = $('.bar [data-a=quit]');
-      if (x) x.remove();
       q.insertAdjacentHTML('beforebegin', rm);
     }
   } else if (s === 'season') {
     const q = $('.cap .row [data-a=quit]');
-    if (q) q.outerHTML = rm;
+    if (q && !$('.cap .row .rm')) q.insertAdjacentHTML('beforebegin', rm);
     netBtns();
   } else if (s === 'retain') {
     const n = NET.all.filter((t) => !NET.rd[t] && t !== NET.me),
