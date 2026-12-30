@@ -2379,3 +2379,14 @@ img.face {
     padding: 1px 4px;
   }
 }
+/* online on a phone: the room code and the exit button both fit */
+@media (max-width: 480px) {
+  .bar .rm,
+  .bar .rm + button {
+    flex: none;
+    padding: 6px 7px;
+  }
+  .cap .row:has(.rm) > .sp {
+    flex-basis: 100%;
+  }
+}

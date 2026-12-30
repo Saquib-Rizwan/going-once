@@ -1,5 +1,5 @@
 // Fresh files when online, the last copy when offline.
-const C = 'going-once-14',
+const C = 'going-once-15',
   F = [
     './',
     'index.html',
