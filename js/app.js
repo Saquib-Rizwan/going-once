@@ -533,7 +533,11 @@ const ACT = {
     try {
       localStorage.setItem('go-mute', mute ? 1 : 0);
     } catch (e) {}
-    draw();
+    if (BUS) BUS.gain.value = mute ? 0 : 0.8; // also cuts a horn that is already playing
+    const b = $('.lmute');
+    if (!b) return draw();
+    b.innerHTML = icon(mute ? 'mute' : 'snd'); // in a match, leave the rest of the screen alone
+    b.setAttribute('aria-pressed', !mute);
   },
   quit() {
     sheet(
@@ -661,16 +665,17 @@ const ACT = {
   },
   team(v) {
     if (S.screen !== 'auction') return sheet(squadHtml(+v));
-    peek = peek === +v ? null : +v;
-    upAuc(false);
+    openPeek(peek === +v && !peekBy ? null : +v);
     scrollTo({ top: 0 });
   },
   squad() {
     const h = S.humans,
       k = h.indexOf(peek);
-    peek = k < 0 ? h[0] : k < h.length - 1 ? h[k + 1] : null;
-    upAuc(false);
+    openPeek(k < 0 ? h[0] : k < h.length - 1 ? h[k + 1] : null);
     scrollTo({ top: 0 });
+  },
+  unpeek() {
+    openPeek(null);
   },
   rep(v, b) {
     repM = v;
@@ -838,6 +843,7 @@ const ACT = {
   },
   sfd(v) {
     L.fd[atNow().o] = +v;
+    drawField();
     drawStop();
   },
   sgo() {

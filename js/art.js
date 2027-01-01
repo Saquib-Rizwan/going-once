@@ -482,49 +482,57 @@ function shout(at, v = 0.3, d = 0.34) {
   out(g, 0.45);
   hiss(at, d, v * 0.5, 1100, 0.8, 0.4);
 }
-// the stadium trumpet: two players and an octave below, bright on the attack, leaning into long notes
+// the stadium trumpet: three players, never quite together, through the ground's tin speakers
+let TRUMPET = null;
 function brass(at, n, d, v = 0.2) {
   const t = AC.currentTime + at,
     F = 440 * Math.pow(2, (n - 69) / 12),
     g = env(t, [
-      [0.018, v],
-      [0.07, v * 0.78],
-      [Math.max(0.08, d - 0.05), v * 0.72],
+      [0.022, v],
+      [0.08, v * 0.8],
+      [Math.max(0.09, d - 0.05), v * 0.74],
       [d, 0],
     ]),
-    q = AC.createBiquadFilter(),
-    vb = AC.createOscillator(),
-    vg = AC.createGain();
+    lo = AC.createBiquadFilter(),
+    pa = AC.createBiquadFilter(),
+    q = AC.createBiquadFilter();
+  if (!TRUMPET || TRUMPET.ac !== AC) {
+    const h = [0, 0.5, 0.75, 1, 0.95, 0.8, 0.62, 0.45, 0.32, 0.22, 0.15, 0.1, 0.07];
+    TRUMPET = { ac: AC, w: AC.createPeriodicWave(new Float32Array(h.length), new Float32Array(h)) };
+  }
+  lo.type = 'highpass';
+  lo.frequency.value = 380;
+  pa.type = 'peaking';
+  pa.frequency.value = 1900;
+  pa.gain.value = 5;
   q.type = 'lowpass';
-  q.Q.value = 1.4;
-  q.frequency.setValueAtTime(700, t);
-  q.frequency.linearRampToValueAtTime(5200, t + 0.03);
-  q.frequency.linearRampToValueAtTime(2900, t + Math.max(0.09, d));
-  vb.frequency.value = 5.6;
-  vg.gain.setValueAtTime(0, t);
-  vg.gain.linearRampToValueAtTime(d > 0.3 ? F * 0.011 : 0, t + Math.min(d, 0.45));
-  vb.connect(vg);
-  [
-    [1, -5, 0.5],
-    [1, 6, 0.5],
-    [0.5, 0, 0.22],
-  ].forEach(([m, c, k]) => {
+  q.frequency.setValueAtTime(1100, t);
+  q.frequency.linearRampToValueAtTime(7000, t + 0.04);
+  q.frequency.linearRampToValueAtTime(4200, t + Math.max(0.09, d));
+  [-9, 2, 10].forEach((c, i) => {
     const o = AC.createOscillator(),
-      h = AC.createGain();
-    o.type = 'sawtooth';
+      h = AC.createGain(),
+      vb = AC.createOscillator(),
+      vg = AC.createGain(),
+      z = t + i * 0.006 + Math.random() * 0.008;
+    o.setPeriodicWave(TRUMPET.w);
     o.detune.value = c;
-    o.frequency.setValueAtTime(F * m * 0.965, t);
-    o.frequency.exponentialRampToValueAtTime(F * m, t + 0.035);
-    vg.connect(o.frequency);
-    h.gain.value = k;
-    o.connect(h).connect(q);
-    o.start(t);
+    o.frequency.setValueAtTime(F * 0.955, z);
+    o.frequency.exponentialRampToValueAtTime(F, z + 0.04);
+    vb.frequency.value = 5.1 + i * 0.5;
+    vg.gain.setValueAtTime(0, z);
+    vg.gain.linearRampToValueAtTime(d > 0.3 ? F * 0.009 : 0, z + Math.min(d, 0.4));
+    vb.connect(vg).connect(o.frequency);
+    h.gain.value = 0.42;
+    o.connect(h).connect(lo);
+    o.start(z);
+    vb.start(z);
     o.stop(t + d + 0.03);
+    vb.stop(t + d + 0.03);
   });
-  q.connect(g);
-  out(g, 0.5);
-  vb.start(t);
-  vb.stop(t + d);
+  lo.connect(pa).connect(q).connect(g);
+  out(g, 0.55);
+  hiss(at, 0.04, v * 0.25, 3200, 1, 0.2);
 }
 const dhol = (at, v = 0.4) => {
     tone(118, 0.22, 'sine', v, 52, at, 0.2);
@@ -594,6 +602,29 @@ const CALLS = {
     ['S', 0.5],
     ['S', 1],
   ],
+  // pee pee pee peee, and the whole ground answers
+  pee: [
+    [81, 0.4],
+    [81, 0.4],
+    [81, 0.4],
+    [86, 1.5],
+    ['S', 0.8],
+    ['S', 1],
+    [81, 0.4],
+    [81, 0.4],
+    [86, 0.4],
+    [90, 1.8],
+    ['S', 0.5],
+    ['S', 0.5],
+    ['S', 1],
+  ],
+  // the short one
+  pip: [
+    [81, 0.4],
+    [81, 0.4],
+    [86, 1.3],
+    ['S', 1],
+  ],
   sold: [
     [72, 0.33],
     [76, 0.33],
@@ -622,6 +653,8 @@ function horn(k, v = 0.4, at = 0) {
       Math.round(q / b) % 2 ? tak(at + q + 0.03) : dhol(at + q + 0.03, 0.3);
   hornAt = AC.currentTime + t + 0.5;
 }
+// now and then, not every ball, so the horns stay special
+const some = (p, ...k) => Math.random() < p && horn(k[(Math.random() * k.length) | 0], 0.36);
 const snd = {
   bid: () => {
     const k = Math.min(bids++, 14);
@@ -666,11 +699,11 @@ const snd = {
   crowd: (v) => crowd(v),
   four: (f) => {
     crowd(f ? 0.3 : 0.17, 2.2);
-    if (!f) horn('four', 0.34);
+    if (!f) some(0.4, 'pip', 'four');
   },
   six: (f) => {
     crowd(f ? 0.5 : 0.2, 3.6);
-    if (!f) horn('six', 0.42);
+    if (!f) some(0.75, 'pee', 'pee', 'six');
   },
   wkt: (us, f) => {
     hiss(0, 0.06, 0.7, 1900, 1, 0.3);
@@ -678,10 +711,10 @@ const snd = {
     if (us < 0) crowd(0.34, 2.4, 1);
     else {
       crowd(f ? 0.48 : 0.2, 3);
-      if (!f) horn('wkt', 0.4);
+      if (!f) some(0.75, 'pee', 'wkt');
     }
   },
-  over: () => horn('over', 0.24),
+  over: () => some(0.3, 'pee', 'pip', 'over'),
   win: () => {
     hornAt = -9;
     crowd(0.2, 6.5);

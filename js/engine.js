@@ -1,4 +1,4 @@
-// Ball-by-ball T20 engine, tuned to IPL 2026 (9.88 runs an over, 31.3 runs a wicket).
+// Ball-by-ball T20 engine, tuned to the ball-by-ball records of IPL 2024 to 2026, closest to 2026.
 const E = (() => {
   const R = Math.random,
     cl = (x, a, b) => Math.max(a, Math.min(b, x)),
@@ -120,17 +120,19 @@ const E = (() => {
       };
     m.xi = { ...o.xi };
     m.pitch = {
-      bat: cl(g.bat * (1 + gauss() * 0.045), 0.84, 1.18),
+      slow: R() < 0.15, // a slow, dry one: low scores, and no dew to help the chase
+      bat: cl(g.bat * (1.02 + gauss() * 0.08), 0.86, 1.24),
       spin: g.spin + gauss() * 0.05,
       pace: g.pace + gauss() * 0.05,
     };
-    m.dew = R() < 0.55 ? 0.1 + R() * 0.22 : 0;
+    if (m.pitch.slow) m.pitch.bat *= 0.79;
+    m.dew = !m.pitch.slow && R() < 0.55 ? 0.1 + R() * 0.22 : 0;
     [o.h, o.a].forEach((t) =>
       [...new Set([...o.xi[t], ...(m.sq[t] || [])])].forEach((i) => {
         const c = m.cap[t],
           L = lk(m, t);
         m.day[i] =
-          gauss() * 2.8 +
+          gauss() * 2 +
           (m.form[i] || 0) * 2 +
           (t === o.h && !o.neutral ? 0.6 : 0) +
           L * 0.95 +
@@ -453,6 +455,15 @@ const E = (() => {
     const q = Math.ceil(n.max / 5);
     return m.xi[n.o].filter((i) => P[i].bowl >= 30 && i !== n.lb && (n.bo[i] || { b: 0 }).b < q * 6);
   }
+  const keeper = (m, t) => m.xi[t].find((i) => P[i].role === 'K');
+  function legal(m, n) {
+    // everyone the laws allow, for a person who wants to gamble. The computer teams use choices()
+    const q = Math.ceil(n.max / 5) * 6,
+      k = keeper(m, n.o);
+    return m.xi[n.o].filter(
+      (i) => i !== n.lb && (n.bo[i] || { b: 0 }).b < q && (i !== k || P[i].bowl >= 20),
+    );
+  }
   function bowler(m, n) {
     const ov = Math.floor(n.b / 6),
       left = n.max - ov,
@@ -491,9 +502,9 @@ const E = (() => {
   }
   const BASE = [
     // weights: wicket,0,1,2,3,4,6
-    [0.0365, 0.345, 0.3, 0.045, 0.005, 0.176, 0.08],
-    [0.037, 0.225, 0.44, 0.07, 0.003, 0.115, 0.09],
-    [0.081, 0.185, 0.36, 0.085, 0.002, 0.133, 0.133],
+    [0.0365, 0.305, 0.3, 0.05, 0.005, 0.213, 0.082],
+    [0.0365, 0.23, 0.45, 0.085, 0.004, 0.119, 0.062],
+    [0.078, 0.18, 0.37, 0.1, 0.003, 0.146, 0.107],
   ];
   function autoIntent(m, n, st) {
     const ov = n.b / 6,
@@ -503,7 +514,7 @@ const E = (() => {
     if (n.tgt) {
       const need = n.tgt - n.r,
         rr = (need / left) * 6;
-      I = cl((rr - 9.6) * 0.13, -0.75, 1.7);
+      I = cl((rr - 9.6) * 0.13, -0.55, 1.7);
       if (left <= 12 && rr > 9) I += 0.2;
     } else if (ov >= n.max * 0.85) I += 0.45;
     else if (ov >= n.max * 0.7) I += 0.15;
@@ -534,6 +545,7 @@ const E = (() => {
       t = cl((p.bat + d - 76) / 14, -2.5, 1.0) + bo * 0.062;
     let q = cl(rate(m, n.cb), -2.4, 2.3) + cl(mu.bowl, -14, 14) * 0.055 + (ph === 2 ? lk(m, n.o) * 0.1 : 0);
     if (n === m.inn[1]) q -= m.dew;
+    q -= Math.max(0, 30 - P[n.cb].bowl) * 0.03; // part-timers
     const I = autoIntent(m, n, st) + (o.intent || 0) * 0.75,
       F = o.field || 0,
       B = m.pitch.bat;
@@ -543,6 +555,14 @@ const E = (() => {
     s1 *= Math.exp(-0.16 * I - 0.1 * F);
     f4 *= Math.exp(0.14 * h + 0.16 * t - 0.2 * q + 0.2 * I + 0.09 * F) * B;
     f6 *= Math.exp(0.46 * h - 0.22 * q + 0.46 * I + 0.05 * F) * B * B;
+    w /= B * B; // a good pitch also keeps batters in, a slow one gets them out
+    w *= 1.06 * Math.exp(-0.45 * cl(n.w - ov * 0.33 - 1.2, 0, 4)); // wickets down early: they rebuild
+    w *= Math.exp(-0.25 * Math.max(0, ((n.bo[n.cb] || {}).w || 0) - 1)); // a bowler on a roll gets seen off
+    // above 11.5 an over it gets harder to keep going, below it a little easier. Stops 300s, allows 260s
+    const hot = n.b >= 30 ? cl((n.r / n.b) * 6 - 11.5, -3, 6) : 0;
+    w *= Math.exp(0.04 * hot);
+    f4 *= Math.exp(-0.03 * hot);
+    f6 *= Math.exp(-0.045 * hot);
     if (st.b < 6) {
       w *= 1.12;
       f4 *= 0.82;
@@ -769,9 +789,9 @@ const E = (() => {
     n.this.push(e.t === 'W' ? 'W' : e.t === 'wd' ? 'wd' : e.t === 'nb' ? 'nb' : e.t);
     e.r = n.r;
     e.w = n.w;
-    const legal = e.t !== 'wd' && e.t !== 'nb';
+    const fair = e.t !== 'wd' && e.t !== 'nb';
     const over = n.w >= n.mw || n.b >= n.max * 6 || (n.tgt && n.r >= n.tgt);
-    if (legal && n.b % 6 === 0) {
+    if (fair && n.b % 6 === 0) {
       e.eo = true;
       n.this.done = true;
       [n.s, n.ns] = [n.ns, n.s];
@@ -779,7 +799,7 @@ const E = (() => {
       if (!over) {
         n.ovs.push(0);
         n.wov.push(0);
-        n.cb = n.next != null && choices(m, n).includes(n.next) ? n.next : bowler(m, n);
+        n.cb = n.next != null && legal(m, n).includes(n.next) ? n.next : bowler(m, n);
         n.next = null;
       }
     }
@@ -1105,6 +1125,8 @@ const E = (() => {
     winp,
     card,
     choices,
+    legal,
+    keeper,
     bowler,
     fixtures,
     blank,

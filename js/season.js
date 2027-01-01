@@ -934,7 +934,7 @@ function tossSheet() {
   const m = L.m,
     f = L.f;
   sheet(
-    `<h2>${TEAMS[m.tw].city} win the toss</h2><p style="margin:10px 0">${TEAMS[f.h].ground}: ${pitchWord(f)}. ${m.dew ? 'Dew is likely later, which helps the chase.' : 'It should stay dry tonight.'}${m.max < 20 ? ` Rain has cut it to ${m.max} overs a side.` : ''}</p><div class="acts" style="grid-template-columns:1fr 1fr"><button class="go" data-a="toss" data-v="bat">Bat first</button><button class="go" data-a="toss" data-v="bowl">Bowl first</button></div>`,
+    `<h2>${TEAMS[m.tw].city} win the toss</h2><p style="margin:10px 0">${TEAMS[f.h].ground}: ${m.pitch.slow ? 'a slow, dry pitch tonight, runs will be hard to get' : pitchWord(f)}. ${m.dew ? 'Dew is likely later, which helps the chase.' : 'It should stay dry tonight.'}${m.max < 20 ? ` Rain has cut it to ${m.max} overs a side.` : ''}</p><div class="acts" style="grid-template-columns:1fr 1fr"><button class="go" data-a="toss" data-v="bat">Bat first</button><button class="go" data-a="toss" data-v="bowl">Bowl first</button></div>`,
     1,
   );
 }
@@ -1090,7 +1090,11 @@ function nextStop() {
     if (o.length < 2) return nextStop();
     L.stop = { k, rec: coachBat(m, n, o) };
     L.stop.pick = n.want != null ? n.fresh[0] : L.stop.rec;
-  } else L.stop = { k, rec: n.cb };
+  } else {
+    // the captain has run out of proper bowlers: start from the best man still allowed
+    if (ctlOf(n.o) === 2 && !E.legal(m, n).includes(n.cb)) n.cb = bowlers(m, n)[0];
+    L.stop = { k, rec: n.cb };
+  }
   if (L.net) {
     const q = L.stop,
       a = (t) => (k === 'bat' ? t === n.t && ctlOf(t) > 0 : ctlOf(t) === 2);
@@ -1135,7 +1139,24 @@ const word1 = (x) => {
   return h.replace(' match-up', '').replace('>strong<', '>very good<');
 };
 function stopRow(i, k, on, l1, l2, tag) {
-  return `<button class="tsr" data-a="${k}" data-v="${i}" aria-pressed="${on}">${face(P[i], k === 'sbat' ? atNow().t : atNow().o, 44)}<span class="sp"><b>${P[i].n}</b>${tag ? ` <span class="ipt">${tag}</span>` : ''}<br><span class="tag">${l1}</span>${l2 ? `<br><span class="tag">${l2}</span>` : ''}</span><b class="num">${P[i].ovr}</b></button>`;
+  return `<button class="tsr" data-a="${k}" data-v="${i}" aria-pressed="${on}">${face(P[i], k === 'sbat' ? atNow().t : atNow().o, 44)}<span class="sp"><b>${P[i].n}</b>${tag ? ` <span class="ipt">${tag}</span>` : ''}<br><span class="tag">${l1}</span>${l2 ? `<br><span class="tag">${l2}</span>` : ''}</span><b class="num">${k === 'sbowl' ? P[i].bowl : P[i].ovr}</b></button>`;
+}
+// who a person may pick for the next over: the proper bowlers, then part-timers until there are seven
+function bowlers(m, n) {
+  const l = E.legal(m, n).sort((a, b) => P[b].bowl - P[a].bowl),
+    k = l.filter((i) => P[i].bowl >= 30).length;
+  return l.slice(0, Math.max(k, 7));
+}
+function noBowl(m, n, last) {
+  const ok = E.legal(m, n),
+    q = Math.ceil(n.max / 5) * 6,
+    l = m.xi[n.o]
+      .filter((i) => !ok.includes(i))
+      .map(
+        (i) =>
+          `${P[i].sh} (${(n.bo[i] || { b: 0 }).b >= q ? 'out of overs' : i === n.lb ? last : 'keeping wicket'})`,
+      );
+  return l.length ? `<p class="dim sm" style="margin-top:8px">Cannot bowl: ${l.join(', ')}.</p>` : '';
 }
 const seg3 = (a, o, c) =>
   `<div class="seg" style="margin-top:6px">${o.map(([v, x]) => `<button data-a="${a}" data-v="${v}" aria-pressed="${v === c}">${x}</button>`).join('')}</div>`;
@@ -1193,10 +1214,8 @@ function drawStop() {
         L.it[n.t] || 0,
       )}`;
     if (human(n.o)) {
-      const c = E.choices(m, n)
-        .filter((i) => P[i].bowl >= 40 || i === n.cb)
-        .sort((a, b) => (b === q.rec) - (a === q.rec) || P[b].bowl - P[a].bowl);
-      h += `<h3>${st ? 'Pick your bowler' : 'Who bowls next?'}</h3><p class="dim sm">Match-ups are from your side, so good means good for you.</p>${c.map((i) => stopRow(i, 'sbowl', i === n.cb, `${BT[P[i].bt] || ''}, ${fig(i)}, ${ql(i)} left`, mu(i), i === q.rec ? 'captain' : '')).join('')}<div class="sm dim" style="margin-top:12px">Your field</div>${seg3(
+      const c = bowlers(m, n).sort((a, b) => (b === q.rec) - (a === q.rec) || P[b].bowl - P[a].bowl);
+      h += `<h3>${st ? 'Pick your bowler' : 'Who bowls next?'}</h3><p class="dim sm">Match-ups are from your side, so good means good for you.</p>${c.map((i) => stopRow(i, 'sbowl', i === n.cb, `${P[i].bowl < 30 ? 'part-timer, a gamble' : BT[P[i].bt] || ''}, ${fig(i)}, ${ql(i)} left`, mu(i), i === q.rec ? 'captain' : '')).join('')}${noBowl(m, n, 'bowled the last over')}<div class="sm dim" style="margin-top:12px">Your field</div>${seg3(
         'sfd',
         [
           [-1, 'Save runs'],
@@ -1342,50 +1361,82 @@ function ipgo() {
   if (!L.atBreak && !L.stop) toast(`${P[u.in].n} is on`);
   endImp();
 }
+// where the nine fielders stand: [angle, distance], 100 or more is outside the circle. Drawing only, the engine never reads it
 const FLD = {
-  '-1': [
-    [215, 120],
-    [180, 118],
-    [150, 112],
-    [112, 128],
-    [66, 128],
-    [28, 118],
-    [0, 118],
-    [-38, 112],
-    [165, 60],
-  ],
-  0: [
-    [215, 112],
-    [180, 64],
-    [150, 66],
-    [112, 126],
-    [66, 126],
-    [28, 118],
-    [0, 64],
-    [-38, 112],
-    [90, 60],
-  ],
-  1: [
-    [222, 36],
-    [205, 42],
-    [180, 58],
-    [150, 60],
-    [112, 66],
-    [66, 66],
-    [28, 58],
-    [0, 62],
-    [-38, 112],
-  ],
+  pp: {
+    '-1': [[215, 118], [2, 120], [180, 64], [152, 64], [130, 64], [108, 62], [66, 62], [28, 64], [-38, 58]],
+    0: [[215, 118], [2, 120], [253, 38], [180, 64], [148, 64], [110, 62], [66, 62], [28, 64], [-38, 58]],
+    1: [[2, 120], [253, 38], [241, 39], [218, 40], [180, 58], [146, 60], [112, 58], [66, 58], [28, 58]],
+  },
+  late: {
+    '-1': [[154, 124], [112, 124], [66, 124], [28, 122], [-10, 122], [218, 60], [180, 64], [134, 64], [-38, 58]],
+    0: [[156, 124], [110, 124], [30, 122], [-10, 122], [218, 60], [180, 64], [138, 64], [68, 62], [-38, 58]],
+    1: [[152, 124], [28, 122], [253, 38], [180, 60], [146, 62], [112, 60], [66, 60], [0, 60], [-38, 58]],
+  },
 };
-const XY = (a, r) => [
-  160 + Math.cos((a * Math.PI) / 180) * r * 1.1,
+// lh: a left-handed batter sees everything the other way round
+const XY = (a, r, lh) => [
+  160 + Math.cos((a * Math.PI) / 180) * r * 1.1 * (lh ? -1 : 1),
   112 + Math.sin((a * Math.PI) / 180) * r * 0.82,
 ];
+const KEEP = 9, // places in the list of eleven circles, after the nine fielders
+  BOWL = 10;
+function drawField() {
+  const g = $('#fds'),
+    n = atNow();
+  if (!g) return;
+  // while a ball is on its way the field stays as it was when it was bowled
+  if (!L.fly || !L.fv)
+    L.fv = {
+      bo: n.o,
+      bt: n.t,
+      lh: (P[n.order[n.s]] || {}).lh,
+      pp: n.max >= 5 && Math.floor(n.b / 6) < n.max * 0.3,
+    };
+  const v = L.fv,
+    sets = FLD[v.pp ? 'pp' : 'late'],
+    set = sets[ctlOf(v.bo) || L.mir ? L.fd[v.bo] || 0 : 0] || sets[0],
+    out = set.filter((x) => x[1] >= 100).length,
+    css = ([x, y]) => `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+  v.at = [...set.map(([a, r]) => XY(a, r, v.lh)), [160, 80], [152, 170]];
+  if (!g.childElementCount) g.innerHTML = '<circle r="4.6"/>'.repeat(13);
+  [...v.at, [v.lh ? 165 : 155, 103], [166, 141]].forEach((p, i) => {
+    const c = g.children[i],
+      T = TEAMS[i < 11 ? v.bo : v.bt];
+    c.setAttribute('fill', T.kit);
+    c.setAttribute('stroke', i < 11 ? T.trim : '#fff');
+    c.setAttribute('stroke-width', i < 11 ? 2 : 1.5);
+    if (L.fly && L.run && L.run.k === L.tok && L.run.i === i) return; // he is after the ball
+    c.style.transition = L.sp === 5 ? 'none' : 'transform 0.45s ease-out';
+    c.style.transform = css(p);
+  });
+  $('#fldn').textContent = `${v.pp ? 'Powerplay: ' : ''}${out} outside the circle, limit ${v.pp ? 2 : 5}`;
+}
+// who goes after this ball: a place in the list of eleven, or null
+function chaser(e, x, y) {
+  const v = L.fv;
+  if (!v || !v.at || e.br === 6) return null;
+  if (e.t === 'wd') return KEEP;
+  if (e.t === 'W') {
+    if (e.wt !== 'c' && e.wt !== 'ro') return null;
+    if (e.wt === 'c' && e.f != null) {
+      if (e.f === e.bowl) return BOWL;
+      if (e.f === E.keeper(L.m, v.bo)) return KEEP;
+    }
+  }
+  const far = ([a, b]) => Math.hypot(a - x, b - y);
+  let k = null;
+  v.at.forEach((p, i) => {
+    if (e.wt === 'c' && (i === KEEP || i === BOWL)) return;
+    if (k == null || far(p) < far(v.at[k])) k = i;
+  });
+  return k;
+}
 function drawLive() {
   document.body.dataset.s = 'live';
   $('#app').innerHTML =
-    `<div class="live"><div class="sb" id="sb"></div><div class="wp" id="wp" role="img" aria-label="Win chance"></div><div class="fieldw"><svg viewBox="0 0 320 236" id="fsvg"><rect width="320" height="236" fill="#0f3527"/><ellipse cx="160" cy="118" rx="154" ry="112" fill="#1f6348"/><clipPath id="ovl"><ellipse cx="160" cy="118" rx="150" ry="108"/></clipPath><path clip-path="url(#ovl)" d="M0 48H320M0 88H320M0 128H320M0 168H320M0 208H320" stroke="#276f52" stroke-width="18"/><ellipse cx="160" cy="118" rx="150" ry="108" fill="none" stroke="#f6f3e7" stroke-width="2.4"/><ellipse cx="160" cy="118" rx="82" ry="62" fill="none" stroke="#f6f3e7" stroke-width="1" stroke-dasharray="4 5" opacity=".55"/><rect x="151" y="92" width="18" height="60" fill="#d9bf86"/><path d="M149 101h22M149 143h22" stroke="#fff" stroke-width="1.5"/><path d="M157 96v5M160 96v5M163 96v5M157 144v5M160 144v5M163 144v5" stroke="#3a2415" stroke-width="1.6"/><g id="wag"></g><g id="fds"></g><circle id="bl" r="4" fill="#e8403a" cx="160" cy="150"/></svg><div id="fl"></div></div>
-  <div class="wrap lside"><div id="tac"></div><div class="crease" id="cr"></div><div class="balls" id="bs"></div><div class="tabs">${[
+    `<div class="live"><div class="sb" id="sb"></div><div class="wp" id="wp" role="img" aria-label="Win chance"></div><div class="fieldw"><svg viewBox="0 0 320 236" id="fsvg"><rect width="320" height="236" fill="#0f3527"/><ellipse cx="160" cy="118" rx="154" ry="112" fill="#1f6348"/><clipPath id="ovl"><ellipse cx="160" cy="118" rx="150" ry="108"/></clipPath><path clip-path="url(#ovl)" d="M0 48H320M0 88H320M0 128H320M0 168H320M0 208H320" stroke="#276f52" stroke-width="18"/><ellipse cx="160" cy="118" rx="150" ry="108" fill="none" stroke="#f6f3e7" stroke-width="2.4"/><ellipse cx="160" cy="118" rx="82" ry="62" fill="none" stroke="#f6f3e7" stroke-width="1" stroke-dasharray="4 5" opacity=".55"/><rect x="151" y="92" width="18" height="60" fill="#d9bf86"/><path d="M149 101h22M149 143h22" stroke="#fff" stroke-width="1.5"/><path d="M157 96v5M160 96v5M163 96v5M157 144v5M160 144v5M163 144v5" stroke="#3a2415" stroke-width="1.6"/><g id="wag"></g><g id="fds"></g><circle id="bl" r="4" fill="#e8403a" cx="160" cy="150"/></svg><div id="fl"></div><button class="icon lmute" data-a="mute" aria-label="Sound" aria-pressed="${!mute}">${icon(mute ? 'mute' : 'snd')}</button></div>
+  <div class="wrap lside"><p class="dim sm" id="fldn" style="padding-top:8px"></p><div id="tac"></div><div class="crease" id="cr"></div><div class="balls" id="bs"></div><div class="tabs">${[
     ['com', 'Commentary'],
     ['card', 'Scorecard'],
   ]
@@ -1411,30 +1462,13 @@ function upLive() {
     pc = Math.round(w * 100);
   $('#wp').innerHTML =
     `<span style="${tv(a)};width:${E.cl(pc, 12, 88)}%">${TEAMS[a].code} ${pc}%</span><span style="${tv(b)};flex:1">${TEAMS[b].code} ${100 - pc}%</span>`;
-  const fs = ctlOf(bo) || L.mir ? L.fd[bo] || 0 : 0;
-  $('#fds').innerHTML =
-    FLD[fs]
-      .map(([g, r]) => {
-        const [x, y] = XY(g, r);
-        return `<circle cx="${E.cl(x, 18, 302)}" cy="${E.cl(y, 16, 218)}" r="4.6" fill="${TEAMS[bo].kit}" stroke="${TEAMS[bo].trim}" stroke-width="2"/>`;
-      })
-      .join('') +
-    `<circle cx="160" cy="80" r="4.6" fill="${TEAMS[bo].kit}" stroke="${TEAMS[bo].trim}" stroke-width="2"/>` +
-    [
-      [155, 103],
-      [166, 141],
-    ]
-      .map(
-        ([x, y]) =>
-          `<circle cx="${x}" cy="${y}" r="4.6" fill="${TEAMS[bt].kit}" stroke="#fff" stroke-width="1.5"/>`,
-      )
-      .join('');
+  drawField();
   const s = n.order[n.s];
   $('#wag').innerHTML = n.wheel
     .filter((q) => q[0] === s)
     .slice(-40)
     .map(([, z, r]) => {
-      const [x, y] = XY(z, r >= 6 ? 134 : r === 4 ? 126 : r * 32 + 20);
+      const [x, y] = XY(z, r >= 6 ? 134 : r === 4 ? 126 : r * 32 + 20, P[s].lh);
       return `<path d="M160 103L${x} ${y}" stroke="${r >= 6 ? '#e9d28a' : r === 4 ? '#fff' : '#fff6'}" stroke-width="${r >= 4 ? 1.6 : 1}"/>`;
     })
     .join('');
@@ -1526,18 +1560,17 @@ function drawTac() {
       'fd',
     );
     const q = Math.ceil(n.max / 5) * 6,
-      c = m.xi[n.o]
-        .filter((i) => P[i].bowl >= 40 && i !== n.cb && (n.bo[i] || { b: 0 }).b < q)
-        .sort((a, b) => P[b].bowl - P[a].bowl);
+      nn = { ...n, lb: n.cb }, // the over after this one
+      c = bowlers(m, nn);
     if (n.b < (n.max - 1) * 6 && ctl() === 1)
       h += `<div style="padding-top:10px"><div class="sm dim">Next over</div><div class="chips"><button data-a="nb" data-v="" aria-pressed="${n.next == null}">${P[m.cap[n.o]].sh}<br>decides<br><span>&nbsp;</span></button>${c
         .map((i) => {
           const b = n.bo[i] || { b: 0, r: 0, w: 0 },
             at = [n.order[n.s], n.order[n.ns]].filter((j) => n.bat[j] && !n.bat[j].how),
             x = at.reduce((z, j) => z + E.edge(j, i, E.phase(n), m.deck, m.h2h), 0) / (at.length || 1);
-          return `<button data-a="nb" data-v="${i}" aria-pressed="${n.next === i}">${P[i].sh}<br><span class="num">${b.b ? `${b.w}/${b.r}, ` : ''}${((q - b.b) / 6) | 0} left</span><br><span>${hint(x)}</span></button>`;
+          return `<button data-a="nb" data-v="${i}" aria-pressed="${n.next === i}">${P[i].sh} <b class="num">${P[i].bowl}</b><br><span class="num">${b.b ? `${b.w}/${b.r}, ` : ''}${((q - b.b) / 6) | 0} left</span><br><span>${P[i].bowl < 30 ? 'part-timer, a gamble' : hint(x)}</span></button>`;
         })
-        .join('')}</div></div>`;
+        .join('')}</div>${noBowl(m, nn, 'bowling this over')}</div>`;
   }
   h =
     [n.t, n.o]
@@ -1663,10 +1696,15 @@ function play(e, k, then) {
     if (e.t === 'W') snd.wkt(us, f);
     else if (e.br === 6) us > 0 && !human(n.t) ? snd.crowd(0.3) : snd.six(f);
     else if (e.br === 4) us > 0 && !human(n.t) ? snd.crowd(0.18) : snd.four(f);
-    else if (e.eo && !f && (n.b / 6) % 3 === 0) snd.over();
+    else if (e.eo && !f) snd.over();
     upLive();
     then(big);
   };
+  const lh = (P[e.bat] || L.fv || {}).lh;
+  if (L.fv) {
+    L.fv.lh = lh;
+    drawField();
+  }
   if (rm || v === 5) return (liveT = setTimeout(done, 60));
   if (e.br != null || e.t === 'W') snd.bat(e.br >= 4);
   const b = $('#bl'),
@@ -1688,21 +1726,38 @@ function play(e, k, then) {
               : e.t === 'wd'
                 ? 0
                 : 16,
-    [x, y] = XY(e.z || 90, r),
-    d2 = (v === 1 ? 620 : 300) * (e.br === 6 ? 1.25 : 1) * (r < 20 ? 0.4 : 1),
-    air = e.br === 6 || (e.t === 'W' && e.wt === 'c');
+    hit = XY(e.z || 90, r, lh),
+    who = chaser(e, ...hit),
+    near = who === KEEP,
+    [x, y] = near || (who === BOWL && e.wt === 'c') ? L.fv.at[who] : hit,
+    x0 = 160 + (e.t === 'wd' ? (lh ? -14 : 14) : 0),
+    d2 = (v === 1 ? 620 : 300) * (e.br === 6 ? 1.25 : 1) * (r < 20 || near ? 0.4 : 1),
+    air = e.br === 6 || (e.t === 'W' && e.wt === 'c' && !near);
+  let ran = who == null;
+  const run = () => {
+    // the nearest man runs to the ball. One that reaches the rope beats him
+    ran = true;
+    const c = $('#fds').children[who],
+      [px, py] = L.fv.at[who],
+      far = Math.hypot(x - px, y - py),
+      u = e.br === 4 ? Math.max(0, Math.min(0.8, 1 - 12 / far)) : 1;
+    L.run = { k, i: who };
+    c.style.transition = `transform ${d2}ms ease-out`;
+    c.style.transform = `translate(${px + (x - px) * u}px,${py + (y - py) * u}px)`;
+  };
   (function an(t) {
     const q = t - t0;
     if (!b.isConnected || !L || L.tok !== k) return;
+    if (!ran && q >= d1) run();
     if (q < d1) {
       const u = q / d1;
-      b.setAttribute('cx', 160 + (e.t === 'wd' ? u * 14 : 0));
+      b.setAttribute('cx', 160 + (x0 - 160) * u);
       b.setAttribute('cy', 146 - u * 44);
       b.setAttribute('r', 3.6);
     } else {
       const u = Math.min(1, (q - d1) / d2),
         h = air ? Math.sin(Math.PI * u) : 0;
-      b.setAttribute('cx', 160 + (x - 160) * u);
+      b.setAttribute('cx', x0 + (x - x0) * u);
       b.setAttribute('cy', 102 + (y - 102) * u - h * 46);
       b.setAttribute('r', 3.6 + h * 4.5);
       if (u >= 1) return done();

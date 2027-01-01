@@ -743,8 +743,6 @@ function upAuc(full, pop) {
     L = A.lead,
     TT = L == null ? null : TEAMS[L];
   $('#stage').style.cssText = TT ? `--lead:${TT.kit};--li:${TT.ink}` : '';
-  $('#setn').textContent =
-    peek != null ? p.n : A.sets[A.si].n + ', ' + (A.ii + 1) + ' of ' + A.sets[A.si].ids.length;
   drawPeek();
   if (full || $('#lot').dataset.k != p.i + '/' + L) {
     $('#lot').dataset.k = p.i + '/' + L;
@@ -810,10 +808,90 @@ function upTime() {
   if ($('#call').textContent !== c) $('#call').textContent = c;
 }
 // Look inside any squad without leaving the bidding: it covers the player, never the price, clock or bid button
-let peek = null;
+let peek = null,
+  peekBy = '', // how it was opened: 'hover', 'hold' and 'tap' close by themselves, '' stays
+  peekT = 0,
+  padHold = null, // the finger on a paddle
+  padUp = 0;
+const keepPeek = () => {
+  clearTimeout(peekT);
+  peekT = 0;
+};
+// Opens or closes a squad (null) without touching the bid buttons
+function openPeek(t, by) {
+  keepPeek();
+  peek = t;
+  peekBy = by || '';
+  if (!$('#stage') || !S || !S.A || S.A.cur == null) return;
+  drawPeek();
+  $('#pads')
+    .querySelectorAll('button')
+    .forEach((b, i) => b.classList.toggle('see', i === peek));
+}
+const padOf = (e) => e.target.closest && e.target.closest('#pads button');
+const inPeek = (e) => e.target.closest && e.target.closest('#peek,#sheet');
+const peekAway = () => {
+  if (peek != null && peekBy === 'hover' && !peekT) peekT = setTimeout(openPeek, 250, null);
+};
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType === 'touch') return;
+  const b = padOf(e);
+  if (b) {
+    if (b.contains(e.relatedTarget)) return;
+    if (peek == null || peekBy === 'hover') openPeek(+b.dataset.v, 'hover');
+  } else if (peekBy === 'hover') inPeek(e) ? keepPeek() : peekAway();
+});
+document.addEventListener('pointerout', (e) => {
+  if (e.pointerType !== 'touch' && !e.relatedTarget) peekAway();
+});
+document.addEventListener('pointerdown', (e) => {
+  padUp = 0;
+  const b = padOf(e);
+  if (b && e.pointerType === 'touch') {
+    const t = +b.dataset.v;
+    if (padHold) clearTimeout(padHold.w);
+    padHold = { id: e.pointerId, t, was: peek === t && peekBy !== 'hold' };
+    padHold.w = setTimeout(() => {
+      padHold.long = 1;
+      openPeek(t, 'hold');
+    }, 250);
+  } else if (peekBy === 'tap' && peek != null && !b) {
+    if (inPeek(e)) keepPeek();
+    else if (!e.target.closest('[data-a=squad],[data-a=team]')) openPeek(null);
+  }
+});
+const padEnd = (e) => {
+  const h = padHold;
+  if (!h || h.id !== e.pointerId) return;
+  clearTimeout(h.w);
+  padHold = null;
+  if (e.type === 'pointerup') padUp = Date.now();
+  if (h.long || (h.was && padUp)) return openPeek(null);
+  if (!padUp) return; // the finger scrolled the page
+  openPeek(h.t, 'tap');
+  peekT = setTimeout(openPeek, 5000, null);
+  scrollTo({ top: 0 });
+};
+document.addEventListener('pointerup', padEnd);
+document.addEventListener('pointercancel', padEnd);
+// the touch has done its work, so the click that follows it must not
+document.addEventListener(
+  'click',
+  (e) => {
+    if (e.isTrusted && Date.now() - padUp < 700) e.stopPropagation();
+    if (e.isTrusted) padUp = 0;
+  },
+  true,
+);
+document.addEventListener('contextmenu', (e) => {
+  if (padHold && padOf(e)) e.preventDefault();
+});
 function drawPeek() {
-  const e = $('#peek');
+  const e = $('#peek'),
+    A = S.A;
   if (!e) return;
+  $('#setn').textContent =
+    peek != null ? P[A.cur].n : A.sets[A.si].n + ', ' + (A.ii + 1) + ' of ' + A.sets[A.si].ids.length;
   if (peek == null) {
     if (e.innerHTML) e.innerHTML = '';
     e.dataset.k = '';
@@ -838,7 +916,7 @@ function drawPeek() {
       const r = x.sq.filter((q) => f(P[q[0]])).sort((a, b) => P[b[0]].ovr - P[a[0]].ovr);
       return `<div class="pkr"><span>${n}</span><div>${r.map((q) => `<button data-a="info" data-v="${q[0]}">${P[q[0]].sh}${P[q[0]].os ? '*' : ''} <b>${P[q[0]].ovr}</b> <small>${cr(q[1])}</small></button>`).join('') || '<em>none yet</em>'}</div></div>`;
     })
-    .join('')}</div>`;
+    .join('')}</div><button class="pkx" style="${tv(peek)}" data-a="unpeek" aria-label="Close squad">${icon('x')}</button>`;
   $('.pk').scrollTop = y;
 }
 // on a wide screen our own squad stays in view beside the lot

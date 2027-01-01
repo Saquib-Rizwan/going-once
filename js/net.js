@@ -270,6 +270,7 @@ function openNet(o) {
       pr: {},
       want: {},
       ban: [],
+      vote: { s: '', l: {} },
     },
     o,
   );
@@ -298,8 +299,8 @@ const keepNet = () => {
 const hello = () => NET.send && NET.send({ k: 'hi', n: H.name || 'Player', t: NET.me, j: NET.join });
 function pubRoom() {
   if (!host() || !NET.send) return;
-  const { ep, pl, all, set, rd, bat, auto, bot, ban } = NET;
-  NET.send({ k: 'room', ep, pl, all, set, rd, bat, auto, bot, ban, on: S ? 1 : 0 });
+  const { ep, pl, all, set, rd, bat, auto, bot, ban, vote } = NET;
+  NET.send({ k: 'room', ep, pl, all, set, rd, bat, auto, bot, ban, vote, on: S ? 1 : 0 });
 }
 function pubS(to) {
   if (!host() || !S || !NET.send) return;
@@ -349,6 +350,13 @@ function hear(o) {
     NET.host = o.f;
     ['ep', 'pl', 'all', 'set', 'rd', 'bat', 'auto', 'bot'].forEach((k) => (NET[k] = o[k]));
     NET.ban = o.ban || [];
+    const ov = NET.vote;
+    NET.vote = o.vote || { s: '', l: {} };
+    if (S && S.screen === 'auction') {
+      if (was === o.f)
+        Object.keys(NET.vote.l).forEach((t) => (ov.s === NET.vote.s && ov.l[t]) || voteMsg(+t));
+      skipBtn();
+    }
     const m = NET.pl.find((p) => p.id === PID);
     if (m) {
       NET.me = m.t;
@@ -445,7 +453,7 @@ function dropP(p) {
   NET.pl = NET.pl.filter((q) => q !== p);
   if (t != null) {
     NET.all = NET.all.filter((x) => x !== t);
-    [NET.rd, NET.bot, NET.auto, NET.want].forEach((o) => delete o[t]);
+    [NET.rd, NET.bot, NET.auto, NET.want, NET.vote.l].forEach((o) => delete o[t]);
     NET.bat
       .filter((b) => !b.done && b.t.includes(t))
       .forEach((b) => {
@@ -565,7 +573,8 @@ function aucPub() {
     NET.sig = '';
     return pubS();
   }
-  const sig = [A.n, A.hist.length, A.st, A.price, A.lead, A.log.length].join();
+  hurry();
+  const sig = [A.n, A.hist.length, A.st, A.price, A.lead, A.log.length, NET.cut].join();
   if (sig === NET.sig) return;
   const t = performance.now();
   if (skipTo && t - NET.at < 260) return;
@@ -695,6 +704,7 @@ function doAct(p, x) {
   }
   if (x.t === 'bid') {
     if (!A || A.n !== x.n || A.st !== 'bid') return 'Too late, the hammer fell';
+    unpass(t);
     if (A.lead === t) return;
     const np = nextPrice();
     if (x.p < np) return `Beaten to it. ${TEAMS[A.lead].city} bid ₹${cr(A.price)} first`;
@@ -710,6 +720,10 @@ function doAct(p, x) {
   if (x.t === 'pass') {
     if (A && A.n === x.n) passed(t);
     return;
+  }
+  if (x.t === 'vote') {
+    if (!A || S.screen !== 'auction' || x.s !== setNo()) return 'That set is over';
+    return vote(t, x.v);
   }
   if (x.t === 'ans') {
     if (A && A.st === x.st && decider() === t) answer(x.v, x.up);
@@ -768,15 +782,66 @@ function passed(t) {
   const A = S.A;
   if (!NET.pass || NET.pass.n !== A.n) NET.pass = { n: A.n, l: {} };
   NET.pass.l[t] = 1;
-  if (A.st === 'bid' && NET.all.every((x) => x === A.lead || NET.pass.l[x] || auto(x))) {
+  if (A.st === 'bid' && NET.all.every((x) => NET.pass.l[x] || auto(x))) {
     instant();
     endAt = 0.7;
     upAuc(true);
     aucPub();
   }
 }
+const unpass = (t) => NET.pass && delete NET.pass.l[t];
+// one player leads and the others have passed: the computer teams answer fast, or the clock runs down fast
+function hurry() {
+  const A = S.A,
+    l = NET.pass && NET.pass.n === A.n ? NET.pass.l : {};
+  if (A.st !== 'bid' || skipTo || !Object.keys(l).length) return;
+  if (!NET.all.includes(A.lead) || auto(A.lead) || l[A.lead]) return;
+  if (!NET.all.every((t) => t === A.lead || l[t] || auto(t))) return;
+  const more = A.reach || keen().length > 0,
+    k = [A.n, A.hist.length, more].join('/');
+  if (NET.cut === k) return;
+  NET.cut = k;
+  if (more) aiAt = Math.min(aiAt, 0.4 + Math.random() * 0.6);
+  else A.left = Math.min(A.left, 2);
+}
+// skipping a set: everyone at the table has to agree
+const setNo = () => S.year + '/' + S.A.si,
+  voted = (t) => NET.vote.s === setNo() && !!NET.vote.l[t],
+  voters = () => NET.all.filter((t) => !robo(t)),
+  votes = () => voters().filter(voted).length + '/' + voters().length,
+  agreed = () => voters().length > 0 && voters().every(voted);
+const voteMsg = (t) =>
+  toast(
+    `${t === NET.me ? 'You' : who(t)} voted to skip this set, ${votes()}${agreed() ? '. Skipping it now' : ''}`,
+  );
+function vote(t, on) {
+  if (skipTo) return;
+  if (NET.vote.s !== setNo()) NET.vote = { s: setNo(), l: {} };
+  if (on) {
+    NET.vote.l[t] = 1;
+    voteMsg(t);
+  } else delete NET.vote.l[t];
+  tally();
+  pubRoom();
+  skipBtn();
+}
+function tally() {
+  if (host() && S && S.screen === 'auction' && !skipTo && agreed()) skipTo = 'set';
+}
+function skipBtn() {
+  const b = $('.bar [data-a=skip]'),
+    e = $('#skv');
+  if (!b || !S || S.screen !== 'auction') return;
+  b.textContent = voters().some(voted) ? 'Skip ' + votes() : 'Skip';
+  const h = e && voteHtml();
+  if (e && e.was !== h) e.innerHTML = e.was = h;
+}
+const voteHtml = () =>
+  NET.bot[NET.me]
+    ? '<p class="dim">Your scout is bidding for you, so the others decide without your vote.</p>'
+    : `<p style="margin:0 0 10px">Everyone still bidding has to agree. The computer teams then buy the rest of this set quickly, and you are still asked about right to match. Votes so far: <b>${votes()}</b></p><button class="go" style="width:100%" data-a="vote" ${agreed() ? 'disabled' : ''}>${agreed() ? 'Skipping this set…' : voted(NET.me) ? 'Take back my vote' : 'Vote to skip this set'}</button>`;
 function allBots() {
-  if (S.screen === 'auction' && !skipTo && NET.all.every((t) => NET.bot[t])) {
+  if (S.screen === 'auction' && skipTo !== 'end' && NET.all.every((t) => NET.bot[t])) {
     skipTo = 'end';
     scout = true;
     if (asking()) settle();
@@ -905,6 +970,10 @@ function beatNet() {
       pushAct(a);
     }
   }
+  if (S && S.screen === 'auction') {
+    tally();
+    skipBtn();
+  }
   const on =
     NET.pl.map((p) => (p.id === PID || NOW() - (NET.seen[p.id] || 0) < 16000 ? 1 : 0)).join('') +
     hostHere() +
@@ -959,7 +1028,9 @@ function sendLv(e) {
     NET.send({
       k: 'lv',
       i: L.i,
-      e: e ? { t: e.t, br: e.br, wt: e.wt, z: e.z, mile: e.mile } : null,
+      e: e
+        ? { t: e.t, br: e.br, wt: e.wt, z: e.z, mile: e.mile, bat: e.bat, bowl: e.bowl, f: e.f }
+        : null,
       m: slim(m),
       com: L.com.slice(0, 14),
       it: L.it,
@@ -1204,7 +1275,7 @@ function takeCmd(o) {
     if (k === 'over') {
       if (o.it != null) L.it[t] = o.it;
       if (o.fd != null) L.fd[t] = o.fd;
-      if (n.o === t && E.choices(m, n).includes(o.v)) {
+      if (n.o === t && E.legal(m, n).includes(o.v)) {
         n.cb = o.v;
         L.com.unshift(['', '', `${P[n.cb].n} has the ball`]);
       }
@@ -1227,6 +1298,8 @@ function netAct(a, v, b) {
     case 'jump':
       if (host()) {
         delete NET.bot[me];
+        unpass(me);
+        NET.passN = 0;
         return false;
       }
       if (A.st === 'bid' && A.lead !== me) {
@@ -1234,6 +1307,7 @@ function netAct(a, v, b) {
           p = nextPrice() + (a === 'jump' ? 100 : 0);
         if (NET.bidN === n + '/' + p) return true;
         NET.bidN = n + '/' + p;
+        NET.passN = 0;
         act({ t: 'bid', n, p });
         snd.mine();
         drawDock();
@@ -1254,6 +1328,12 @@ function netAct(a, v, b) {
     case 'skip':
       botSheet();
       return true;
+    case 'vote': {
+      const on = voted(me) ? 0 : 1;
+      closeSheet();
+      host() ? vote(me, on) : act({ t: 'vote', s: setNo(), v: on });
+      return true;
+    }
     case 'bot': {
       const on = !NET.bot[me];
       closeSheet();
@@ -1743,7 +1823,7 @@ function roomSheet() {
 function botSheet() {
   const on = NET.bot[NET.me];
   sheet(
-    `<div class="row"><h2 class="sp">${on ? 'Your scout is bidding' : 'Need a break?'}</h2><button data-a="close">Close</button></div><p style="margin:10px 0 14px">${on ? 'He is filling your squad within your purse. Bid yourself at any time to take over again.' : 'Your scout can bid for you while the others carry on. The auction only speeds to the end when every player has handed over.'}</p><button class="go" style="width:100%" data-a="bot">${on ? 'Take back the paddle' : 'Let my scout bid for me'}</button>`,
+    `<div class="row"><h2 class="sp">Skip this set</h2><button data-a="close">Close</button></div><div id="skv" style="margin-top:10px">${voteHtml()}</div><h2 style="margin-top:22px">${on ? 'Your scout is bidding' : 'Need a break?'}</h2><p style="margin:10px 0 14px">${on ? 'He is filling your squad within your purse. Bid yourself at any time to take over again.' : 'Your scout can bid for you while the others carry on. The auction only speeds to the end when every player has handed over.'}</p><button ${on ? 'class="go" ' : ''}style="width:100%" data-a="bot">${on ? 'Take back the paddle' : 'Let my scout bid for me'}</button>`,
   );
 }
 const waitBtn = (t) => `<button class="go" disabled>${t}</button>`;
@@ -1788,8 +1868,8 @@ function dress() {
   if (s === 'auction') {
     const q = $('.bar [data-a=skip]');
     if (q && !$('.bar .rm')) {
-      q.textContent = 'Scout';
       q.insertAdjacentHTML('beforebegin', rm);
+      skipBtn();
     }
   } else if (s === 'season') {
     const q = $('.cap .row [data-a=quit]');
@@ -1831,7 +1911,10 @@ function netDraw() {
   if (L || NET.cardUp) return;
   if (S.screen === 'retain') return dress();
   if (S.screen === 'season') return netBtns();
-  if (S.screen === 'auction') return drawDock();
+  if (S.screen === 'auction') {
+    skipBtn();
+    return drawDock();
+  }
   dress();
 }
 // a phone or laptop tab in the background still has to run the room
